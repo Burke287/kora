@@ -817,11 +817,14 @@ func mintPermissions(action string, exact map[string]map[string]string, ceiling,
 	}
 	derived := maps.Clone(perms)
 	derived[catMetadata] = verbRead
-	// GitHub reads the head and base refs when it creates or updates a pull
-	// request, so a pull_requests:write token also needs contents:read or the
-	// call fails with 422 "not all refs are readable". Read-only pull request
-	// tokens do not. The ceiling still applies.
-	if derived["pull_requests"] == verbWrite && permissionLevels[derived["contents"]] < permissionLevels[verbRead] {
+	// GitHub reads the head and base refs for pull request writes (create,
+	// update, comments, reactions, labels), so a pull_requests:write token also
+	// needs contents:read or the call fails with 422 "not all refs are
+	// readable". Read-only pull request tokens do not. The floor is skipped when
+	// the installation is known not to hold contents, since GitHub refuses a
+	// token asking for more than the installation has. The ceiling still applies.
+	if derived["pull_requests"] == verbWrite && permissionLevels[derived["contents"]] < permissionLevels[verbRead] &&
+		(installationPerms == nil || permissionLevels[installationPerms["contents"]] >= permissionLevels[verbRead]) {
 		derived["contents"] = verbRead
 	}
 	applyCeiling(derived, ceiling)
@@ -869,6 +872,18 @@ func applyCeiling(derived, ceiling map[string]string) {
 			derived[key] = ceilLevel
 		}
 	}
+}
+
+// needsContentsFloor reports whether any exact action holds pull_requests:write,
+// so mintPermissions may add contents:read and must know whether the
+// installation holds it.
+func needsContentsFloor(actions []string, exact map[string]map[string]string) bool {
+	for _, a := range actions {
+		if exact[a]["pull_requests"] == verbWrite {
+			return true
+		}
+	}
+	return false
 }
 
 // needsInstallationPerms reports whether any action mints its category's
@@ -1065,7 +1080,7 @@ func (c *connector) Mint(ctx context.Context, id credentials.CallerIdentity) (cr
 	// cached (instPermsCacheTTL); the App JWT is only signed when that is cold.
 	actions := append([]string{id.Action}, id.AlsoAuthorized...)
 	var installationPerms map[string]string
-	if needsInstallationPerms(actions, id.Permissions) && len(cfg.Permissions) == 0 {
+	if (needsInstallationPerms(actions, id.Permissions) || needsContentsFloor(actions, id.Permissions)) && len(cfg.Permissions) == 0 {
 		pem, err := a.secrets.Resolve(ctx, conn.SecretRef)
 		if err != nil {
 			return credentials.Credential{}, fmt.Errorf("resolve github app secret: %w", err)
