@@ -817,6 +817,13 @@ func mintPermissions(action string, exact map[string]map[string]string, ceiling,
 	}
 	derived := maps.Clone(perms)
 	derived[catMetadata] = verbRead
+	// GitHub reads the head and base refs when it creates or updates a pull
+	// request, so a pull_requests:write token also needs contents:read or the
+	// call fails with 422 "not all refs are readable". Read-only pull request
+	// tokens do not. The ceiling still applies.
+	if derived["pull_requests"] == verbWrite && permissionLevels[derived["contents"]] < permissionLevels[verbRead] {
+		derived["contents"] = verbRead
+	}
 	applyCeiling(derived, ceiling)
 	return derived
 }
