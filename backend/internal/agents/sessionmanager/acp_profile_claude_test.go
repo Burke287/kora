@@ -444,6 +444,9 @@ func TestClaudeProfile_ClassifyError(t *testing.T) {
 	failed := claudeSDK(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}`)
 	apiErr := claudeSDK(`{"type":"result","subtype":"success","is_error":true,"stop_reason":"stop_sequence","result":"API Error: 500"}`)
 	ok := claudeSDK(`{"type":"result","subtype":"success","stop_reason":"end_turn","result":"done"}`)
+	// A normal final answer that discusses budget denials is not a denial.
+	mention := claudeSDK(`{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","result":"PR adds BUDGET_EXCEEDED handling"}`)
+	mentionSystem := claudeSDK(`{"type":"system","subtype":"task_notification","summary":"reviewing the BUDGET_EXCEEDED change"}`)
 	rpcErr := &acp.RequestError{Code: -32603, Message: "Internal error"}
 	p := testClaudeProfile()
 	for _, tc := range []struct {
@@ -456,6 +459,8 @@ func TestClaudeProfile_ClassifyError(t *testing.T) {
 		{"budget result", acpTurnEnd{RPCErr: rpcErr, Messages: []acpAdapterMessage{budget}}, events.RunErrorBudgetExhausted, budgetText, false, ""},
 		{"budget retries cut the turn", acpTurnEnd{StopReason: acp.StopReasonEndTurn, Messages: []acpAdapterMessage{budgetRetry, cut}}, events.RunErrorBudgetExhausted, "cut", false, ""},
 		{"budget retries then end_turn", acpTurnEnd{StopReason: acp.StopReasonEndTurn, Messages: []acpAdapterMessage{budgetRetry, ok}}, "", "", false, ""},
+		{"success that mentions BUDGET_EXCEEDED", acpTurnEnd{StopReason: acp.StopReasonEndTurn, Text: "PR adds BUDGET_EXCEEDED handling", Messages: []acpAdapterMessage{mention}}, "", "", false, "PR adds BUDGET_EXCEEDED handling"},
+		{"system message that mentions BUDGET_EXCEEDED", acpTurnEnd{StopReason: acp.StopReasonEndTurn, Messages: []acpAdapterMessage{mentionSystem, cut}}, "", "", false, ""},
 		{"error result", acpTurnEnd{RPCErr: rpcErr, Messages: []acpAdapterMessage{failed}}, events.RunErrorAgentError, "boom", false, ""},
 		{"API error on an empty turn", acpTurnEnd{RPCErr: rpcErr, Text: "API Error: 500", Messages: []acpAdapterMessage{apiErr}}, events.RunErrorEmptyResponse, "API Error: 500", false, ""},
 		{"API error after text", acpTurnEnd{RPCErr: rpcErr, Text: "Half API Error: 500", Messages: []acpAdapterMessage{apiErr}}, "", "", true, "Half "},
